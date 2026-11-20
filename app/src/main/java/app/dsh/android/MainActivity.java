@@ -1,7 +1,11 @@
 package app.dsh.android;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -11,6 +15,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
@@ -31,7 +36,6 @@ import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.SecureRandom;
 import java.util.HashMap;
@@ -41,6 +45,9 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "dsh_setup";
+    private static final String STARTUP_ATTEMPT = "startup_attempt";
+    private static final String STARTING_BRIDGE = "正在初始化本地服务…";
+    private static final String LOADING_WEB = "正在加载主界面…";
     private static AdbClient adb;
     private static ShizukuClient shizuku;
     private static BridgeServer bridge;
@@ -48,6 +55,8 @@ public class MainActivity extends Activity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final StartupReport startupReport = new StartupReport();
+    private final Runnable startupTimeout = this::onStartupTimeout;
 
     private FrameLayout root;
     private AnimatedBackgroundView ambientBackground;
@@ -77,12 +86,13 @@ public class MainActivity extends Activity {
     private volatile boolean setupComplete;
     private volatile boolean webReady;
     private boolean harnessPageLoading;
+    private long lastSplashResourceAt;
     private int pageGeneration;
     private volatile String pendingLaunchUrl;
     private volatile String harnessAuthCookie;
     private int webAuthRetries;
-    private volatile String harnessFailure;
-    private volatile long harnessStartingAt;
+    private String harnessFailure;
+    private volatile boolean harnessTerminated;
     private volatile boolean startupFailed;
 
     @Override public void onCreate(Bundle state) {
@@ -91,9 +101,19 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(UiKit.BG);
         setupComplete = getSharedPreferences(PREFS, 0).getBoolean("setup_complete", false);
         try {
+            Files.deleteIfExists(new File(getNoBackupFilesDir(), "dsh-node.log").toPath());
+        } catch (java.io.IOException | SecurityException error) {
+            startupReport.signal("legacy_log_cleanup_failed");
+        }
+        if (previousStartupCrashed()) {
+            showStartupFailure("上次启动异常退出。你可以上传启动诊断，或点击重试。", null);
+            return;
+        }
+        getSharedPreferences(STARTUP_ATTEMPT, 0).edit()
+            .putInt("pid", android.os.Process.myPid()).putLong("time", System.currentTimeMillis()).commit();
+        try {
             buildUi();
         } catch (RuntimeException | LinkageError error) {
-            android.util.Log.e("DSHAndroid", "WebView initialization failed", error);
             showStartupFailure("页面组件初始化失败，请在系统设置中启用或更新 Android System WebView，然后重试。", error);
             return;
         }
@@ -103,12 +123,17 @@ public class MainActivity extends Activity {
             android.util.Log.w("DSHAndroid", "Background protection unavailable", error);
             android.widget.Toast.makeText(this, "后台运行保护未能开启，切到后台后任务可能停止", android.widget.Toast.LENGTH_LONG).show();
         }
-        if (shizuku == null) shizuku = new ShizukuClient(this);
-        shizuku.setStatus(message -> {
-            setWizardStatus(message);
-        });
+        try {
+            if (shizuku == null) shizuku = new ShizukuClient(this);
+            shizuku.setStatus(this::setWizardStatus);
+        } catch (RuntimeException | LinkageError error) {
+            showStartupFailure("设备服务初始化失败，请重试。", error);
+            return;
+        }
+        ui.postDelayed(startupTimeout, 90000);
         worker.execute(() -> {
             try {
+                setSplashStatus(STARTING_BRIDGE, "初始化 ADB 客户端", false);
                 if (adb == null) adb = AdbClient.get(this);
                 if (bridge == null) {
                     byte[] random = new byte[32];
@@ -117,17 +142,20 @@ public class MainActivity extends Activity {
                     for (byte b : random) hex.append(String.format("%02x", b));
                     token = hex.toString();
                     bridge = new BridgeServer(this, adb, shizuku, token);
+                    setSplashStatus(STARTING_BRIDGE, "启动桥接服务 · 127.0.0.1:3981", false);
                     bridge.start();
                 }
+                setSplashStatus(STARTING_BRIDGE, "读取设备控制设置 · dsh_setup.xml", false);
                 restoreBridgePrefs();
-                NodeRuntime.launch(getApplicationContext(), token, message -> {
-                    if (message.startsWith("正在启动官方")) harnessStartingAt = android.os.SystemClock.elapsedRealtime();
-                    if (message.startsWith("Harness 启动失败") || message.startsWith("Harness 已退出")) harnessFailure = message;
-                    setSplashStatus(message);
+                NodeRuntime.launch(getApplicationContext(), token, startupReport, (phase, summary, detail) -> {
+                    boolean failed = phase == NodeRuntime.StartupPhase.FAILED;
+                    if (failed) harnessTerminated = true;
+                    setSplashStatus(summary, detail, failed);
                 });
             } catch (Throwable error) {
-                harnessFailure = "初始化失败：" + error.getMessage();
-                android.util.Log.e("DSHAndroid", "Initialization failed", error);
+                harnessTerminated = true;
+                startupReport.error(error);
+                setSplashStatus("本地服务初始化失败", error.getClass().getSimpleName(), true);
             }
         });
         pollWeb();
@@ -191,6 +219,7 @@ public class MainActivity extends Activity {
             android.util.Log.e("DSHWebView", "Cannot load selection helpers", error);
         }
         root = new FrameLayout(this);
+        root.setBackgroundColor(UiKit.BG);
         setContentView(root);
 
         ambientBackground = new AnimatedBackgroundView(this);
@@ -216,15 +245,25 @@ public class MainActivity extends Activity {
         });
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
-                android.util.Log.e("DSHWebView", "Renderer exited, crashed=" + detail.didCrash());
+                startupReport.signal(detail.didCrash() ? "web_renderer_crash" : "web_renderer_exit");
                 showStartupFailure("页面进程已退出，请重试。若反复出现，请更新 Android System WebView 并检查手机可用内存。", null);
                 return true;
             }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 pageGeneration++;
             }
+            @Override public void onLoadResource(WebView view, String url) {
+                if (startupFailed || webReady || !harnessPageLoading || !url.startsWith("http://127.0.0.1:3080/")) return;
+                long now = SystemClock.elapsedRealtime();
+                if (now - lastSplashResourceAt < 50) return;
+                String path = Uri.parse(url).getPath();
+                if (path == null || path.length() <= 1) return;
+                lastSplashResourceAt = now;
+                if (harnessFailure == null) splash.setProgress(LOADING_WEB, path);
+            }
             @Override public void onPageFinished(WebView view, String url) {
                 if (url.startsWith("http://127.0.0.1:3080/")) {
+                    setSplashStatus("正在初始化界面…", "等待 Harness 页面根组件", false);
                     if (selectionScript != null) view.evaluateJavascript(selectionScript, null);
                     verifyKernelUi(0);
                 }
@@ -232,9 +271,14 @@ public class MainActivity extends Activity {
             @Override public void onReceivedError(WebView view, android.webkit.WebResourceRequest request,
                     android.webkit.WebResourceError error) {
                 if (!request.isForMainFrame()) return;
+                if (!webReady) startupReport.signal("web_error_" + error.getErrorCode());
                 harnessPageLoading = false;
                 pageGeneration++;
-                setSplashStatus("Harness 页面加载失败，正在重试：" + error.getDescription());
+                setSplashStatus("正在重试加载界面…", error.getDescription().toString(), false);
+            }
+            @Override public void onReceivedHttpError(WebView view, android.webkit.WebResourceRequest request,
+                    android.webkit.WebResourceResponse response) {
+                if (!webReady && request.isForMainFrame()) startupReport.signal("web_http_" + response.getStatusCode());
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
                 String url = request.getUrl().toString();
@@ -260,7 +304,9 @@ public class MainActivity extends Activity {
                 return true;
             }
             @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
-                android.util.Log.i("DSHWebView", message.message());
+                if (webReady) android.util.Log.i("DSHWebView", message.message());
+                else if (message.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR)
+                    startupReport.signal("web_console_error");
                 return true;
             }
         });
@@ -268,7 +314,7 @@ public class MainActivity extends Activity {
         // INVISIBLE keeps layout metrics while splash covers the shell during boot.
         web.setVisibility(View.INVISIBLE);
 
-        splash = new SplashView(this);
+        splash = new SplashView(this, startupReport, this::retryStartup);
         root.addView(splash, new FrameLayout.LayoutParams(-1, -1));
         splash.setVisibility(View.GONE);
 
@@ -316,6 +362,8 @@ public class MainActivity extends Activity {
     }
 
     private void showStartupFailure(String message, Throwable error) {
+        startupReport.stage("原生界面启动失败");
+        if (error != null) startupReport.error(error);
         startupFailed = true;
         webReady = false;
         harnessPageLoading = false;
@@ -340,13 +388,14 @@ public class MainActivity extends Activity {
         content.setPadding(dp(24), dp(24), dp(24), dp(24));
         content.setBackgroundColor(Color.WHITE);
         TextView text = new TextView(this);
-        text.setText(message + (error == null ? "" : "\n\n" + error.getClass().getSimpleName() + ": " + error.getMessage()));
+        text.setText(message);
         text.setTextColor(Color.DKGRAY);
         content.addView(text, new LinearLayout.LayoutParams(-1, -2));
         Button retry = new Button(this);
         retry.setText("重试");
-        retry.setOnClickListener(view -> recreate());
+        retry.setOnClickListener(view -> retryStartup());
         content.addView(retry);
+        content.addView(startupReport.button(this));
         Button settings = new Button(this);
         settings.setText("打开系统设置");
         settings.setOnClickListener(view -> {
@@ -356,7 +405,40 @@ public class MainActivity extends Activity {
             }
         });
         content.addView(settings);
-        setContentView(content);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        setContentView(scroll);
+    }
+
+    private void retryStartup() {
+        try { NodeRuntime.retry(this); }
+        catch (RuntimeException error) {
+            startupReport.error(error);
+            android.widget.Toast.makeText(this, "无法重启，请完全退出应用后重试", android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private boolean previousStartupCrashed() {
+        SharedPreferences attempt = getSharedPreferences(STARTUP_ATTEMPT, 0);
+        int pid = attempt.getInt("pid", 0);
+        if (pid == 0 || pid == android.os.Process.myPid()) return false;
+        long startedAt = attempt.getLong("time", 0);
+        try {
+            for (ApplicationExitInfo exit : getSystemService(ActivityManager.class).getHistoricalProcessExitReasons(null, pid, 1)) {
+                int reason = exit.getReason();
+                if (exit.getTimestamp() >= startedAt && (reason == ApplicationExitInfo.REASON_CRASH
+                        || reason == ApplicationExitInfo.REASON_CRASH_NATIVE || reason == ApplicationExitInfo.REASON_ANR
+                        || reason == ApplicationExitInfo.REASON_INITIALIZATION_FAILURE)) {
+                    startupReport.signal("process_exit_" + reason);
+                    attempt.edit().clear().commit();
+                    return true;
+                }
+            }
+        } catch (RuntimeException unavailable) {
+            startupReport.signal("exit_info_unavailable");
+        }
+        return false;
     }
 
     private FrameLayout fullScreenOverlay() {
@@ -521,7 +603,7 @@ public class MainActivity extends Activity {
             hideAllScreens();
             if (setup != null) setup.run();
             next.setVisibility(View.VISIBLE);
-            ambientBackground.setVisibility(next == web ? View.GONE : View.VISIBLE);
+            ambientBackground.setVisibility(next == wizardOverlay ? View.VISIBLE : View.GONE);
             if (animate && next == web) {
                 next.setAlpha(0f);
                 next.animate().alpha(1f).setDuration(300)
@@ -549,11 +631,27 @@ public class MainActivity extends Activity {
     }
 
     private void showWeb(boolean animate) {
-        transitionTo(web, animate, () -> ui.post(() -> web.evaluateJavascript(
+        Runnable resizeWeb = () -> ui.post(() -> web.evaluateJavascript(
             "(function(){window.dispatchEvent(new Event('resize'));" +
             "var f=document.querySelector('.pI_x6G_frame');" +
             "if(f)f.dispatchEvent(new Event('transitionend'));})()",
-            null)));
+            null));
+        boolean motion = animate && ValueAnimator.areAnimatorsEnabled();
+        if (motion && currentScreen == splash && splash.getVisibility() == View.VISIBLE) {
+            // Reveal the ready WebView behind the splash so the root never flashes between screens.
+            web.setVisibility(View.VISIBLE);
+            resetViewTransform(web);
+            currentScreen = web;
+            resizeWeb.run();
+            splash.animate().alpha(0f).setDuration(240)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .withEndAction(() -> {
+                    splash.setVisibility(View.GONE);
+                    resetViewTransform(splash);
+                }).start();
+            return;
+        }
+        transitionTo(web, motion, resizeWeb);
     }
 
     private void openStorageSettings() {
@@ -872,37 +970,42 @@ public class MainActivity extends Activity {
     private void retryHarnessAuth() {
         String launchUrl = pendingLaunchUrl;
         if (launchUrl == null || webAuthRetries >= 5) {
-            harnessFailure = "Harness 页面鉴权失败，请完全退出应用后重试";
-            ui.post(() -> setSplashStatus(harnessFailure));
+            setSplashStatus("页面鉴权失败", "请重试", true);
             return;
         }
+        setSplashStatus("正在验证会话…", "更新本地 Harness 授权 Cookie", false);
         webAuthRetries++;
         worker.execute(() -> {
             try {
                 String cookie = exchangeAuthCookie(launchUrl);
                 ui.post(() -> loadHarnessPage(cookie));
             } catch (Exception error) {
-                android.util.Log.e("DSHAndroid", "Harness auth retry failed", error);
-                ui.post(() -> setSplashStatus("Harness 鉴权失败：" + error.getMessage()));
+                startupReport.error(error);
+                setSplashStatus("Harness 鉴权失败", error.getClass().getSimpleName(), true);
             }
         });
     }
 
     private void onHarnessUiReady() {
-        if (startupFailed || isDestroyed()) return;
+        if (startupFailed || harnessTerminated || isDestroyed()) return;
         if (webReady) return;
         webReady = true;
         harnessFailure = null;
+        getSharedPreferences(STARTUP_ATTEMPT, 0).edit().clear().apply();
+        ui.removeCallbacks(startupTimeout);
+        NodeRuntime.discardStartupOutput();
         webAuthRetries = 0;
         refreshWizardButtons();
         NodeRuntime.confirmKernelHealthy(getApplicationContext());
         if (setupComplete && currentScreen != wizardOverlay) showWeb(true);
+        else if (!setupComplete && currentScreen == splash)
+            transitionTo(wizardOverlay, false, () -> goWizardStep(wizardStep, true));
         ui.postDelayed(() -> captureLayoutDiagnostics("post-show-2s"), 2000);
         ui.postDelayed(() -> captureLayoutDiagnostics("post-show-8s"), 8000);
     }
 
     private void pollWeb() {
-        if (startupFailed || isDestroyed()) return;
+        if (startupFailed || harnessTerminated || isDestroyed()) return;
         worker.execute(() -> {
             try {
                 File urlFile = new File(getNoBackupFilesDir(), "dsh-web-url");
@@ -918,27 +1021,30 @@ public class MainActivity extends Activity {
                 if (code >= 200 && code < 500) {
                     pendingLaunchUrl = launchUrl;
                     ui.post(() -> {
-                        if (startupFailed || isDestroyed()) return;
+                        if (startupFailed || harnessTerminated || isDestroyed()) return;
                         // A slow WebView must be allowed to finish loading its JS bundle.
                         // Reloading the token URL on every poll aborts that initialization.
                         if (!webReady && !harnessPageLoading) {
                             harnessPageLoading = true;
+                            lastSplashResourceAt = 0;
+                            setSplashStatus(LOADING_WEB, "连接 127.0.0.1:3080", false);
                             loadHarnessLaunchUrl(launchUrl);
                         }
                     });
                 }
             } catch (Exception error) {
-                android.util.Log.w("DSHAndroid", "Harness web poll failed", error);
+                startupReport.signal("poll_" + error.getClass().getSimpleName());
             }
-            if (!webReady && harnessFailure == null && harnessStartingAt > 0
-                    && android.os.SystemClock.elapsedRealtime() - harnessStartingAt > 90000) {
-                harnessFailure = pendingLaunchUrl == null
-                    ? "Harness 启动超时：" + NodeRuntime.recentLog(getNoBackupFilesDir())
-                    : "Harness 服务已启动，页面仍在加载。若长时间无响应，请更新 Android System WebView 后重启应用。";
-                ui.post(() -> setSplashStatus(harnessFailure));
-            }
-            if (!webReady) ui.postDelayed(this::pollWeb, 3000);
+            if (!webReady && !harnessTerminated) ui.postDelayed(this::pollWeb, 3000);
         });
+    }
+
+    private void onStartupTimeout() {
+        if (webReady || startupFailed || harnessTerminated || harnessFailure != null || isDestroyed()) return;
+        boolean serverUnavailable = pendingLaunchUrl == null;
+        startupReport.signal(serverUnavailable ? "startup_timeout" : "web_timeout");
+        setSplashStatus(serverUnavailable ? "Harness 启动超时" : "主界面加载超时",
+            serverUnavailable ? "未能连接本地 Harness 服务。" : "Harness 服务已启动，主界面仍未就绪。", true);
     }
 
     private void restoreBridgePrefs() {
@@ -969,10 +1075,18 @@ public class MainActivity extends Activity {
     }
 
 
-    private void setSplashStatus(String message) {
+    private void setSplashStatus(String summary, String detail, boolean failed) {
         ui.post(() -> {
-            if (startupFailed || isDestroyed()) return;
-            if (splash != null && message != null && !message.isEmpty()) splash.setStatus(message);
+            if (startupFailed || isDestroyed() || webReady || splash == null) return;
+            if (failed) {
+                startupReport.stage(summary);
+                harnessFailure = detail;
+                splash.setFailure(summary, detail);
+                showSplash(false);
+            } else if (harnessFailure == null) {
+                startupReport.stage(summary);
+                splash.setProgress(summary, detail);
+            }
         });
     }
 

@@ -8,19 +8,33 @@ import android.view.View;
 /** Canvas animation that stops offscreen and follows the display's actual frame clock. */
 abstract class AmbientAnimationView extends View implements Choreographer.FrameCallback {
     protected float seconds;
+    private boolean aggregatedVisible;
+    private boolean motionPaused;
     private boolean running;
     private long lastFrame;
     AmbientAnimationView(Context context) { super(context); }
     @Override public void onVisibilityAggregated(boolean visible) {
         super.onVisibilityAggregated(visible);
+        aggregatedVisible = visible;
+        updateFrames();
+    }
+
+    protected final void setMotionPaused(boolean paused) {
+        if (motionPaused == paused) return;
+        motionPaused = paused;
+        updateFrames();
+    }
+
+    private void updateFrames() {
         stopFrames();
-        if (visible && ValueAnimator.areAnimatorsEnabled()) {
+        if (aggregatedVisible && !motionPaused && ValueAnimator.areAnimatorsEnabled()) {
             running = true;
             Choreographer.getInstance().postFrameCallback(this);
         }
         invalidate();
     }
     @Override protected void onDetachedFromWindow() {
+        aggregatedVisible = false;
         stopFrames();
         super.onDetachedFromWindow();
     }

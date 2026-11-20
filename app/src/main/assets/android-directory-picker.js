@@ -15,18 +15,19 @@ const require = createRequire(import.meta.url)
 // or New folder target. Adapt the active kernel before its UI is registered.
 export function patchBrowseClient(source) {
   if (source.includes('/* dshan-directory-target-v1 */')) return source
+  // Recent kernels also ship this client with whitespace minified.
   const replacements = [
-    ['const targetPath = selected?.path ?? parent?.path ?? null;',
+    [/const targetPath\s*=\s*selected\?\.path\s*\?\?\s*parent\?\.path\s*\?\?\s*null;/,
       '/* dshan-directory-target-v1 */\n' +
       '\t\t\tconst androidTargetPath = selected?.path ?? parent?.path ?? null;\n' +
       '\t\t\tconst targetPath = typeof androidTargetPath === "string" && androidTargetPath.startsWith("/") ? androidTargetPath : null;'],
-    ['disabled: parent === null || loading || parentInert || draftPending,',
+    [/disabled:\s*parent\s*===\s*null\s*\|\|\s*loading\s*\|\|\s*parentInert\s*\|\|\s*draftPending,/,
       'disabled: targetPath === null || loading || parentInert || draftPending,'],
-    ['const base = selected?.path ?? parent.path;',
+    [/const base\s*=\s*selected\?\.path\s*\?\?\s*parent\.path;/,
       'const base = targetPath ?? "/";'],
   ]
   for (const [before, after] of replacements) {
-    if (!source.includes(before)) throw new Error('当前内核的目录选择界面不兼容，请切回内置内核后重试')
+    if (!before.test(source)) throw new Error('当前内核的目录选择界面不兼容，请切回内置内核后重试')
     source = source.replace(before, after)
   }
   return source

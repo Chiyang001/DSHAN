@@ -66,7 +66,9 @@ function renderBrowser(client, parent, selected = null, { busy = false, loading 
     const browser = flow({ open: true, busy, t: (key) => key, onPicked: (path) => opened.push(path), onCancel() {} })
     trees.push(browser.type(browser.props))
   }
-  assert.equal(trees.length, 2, 'hero and sidebar directory flows both mount')
+  for (const name of ['conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow']) {
+    assert.ok(slots.has(name), `${name} mounts`)
+  }
   return { trees, opened, state }
 }
 
@@ -103,7 +105,7 @@ test('selecting either Android storage location enables Open with its real absol
       assert.equal(button(tree, 'browser.newFolder').props.disabled, false)
       open.props.onClick()
     }
-    assert.deepEqual(opened, [entry.path, entry.path])
+    assert.deepEqual(opened, trees.map(() => entry.path))
   }
 })
 
@@ -114,7 +116,7 @@ test('a real listed directory remains selectable without choosing a child', () =
     assert.equal(button(tree, 'browser.open').props.disabled, false)
     button(tree, 'browser.open').props.onClick()
   }
-  assert.deepEqual(opened, [listing.path, listing.path])
+  assert.deepEqual(opened, trees.map(() => listing.path))
   for (const flags of [{ busy: true }, { loading: true }]) {
     const frozen = renderBrowser(patchBrowseClient(source), listing, null, flags)
     assert.equal(button(frozen.trees[0], 'browser.open').props.disabled, true)
@@ -127,6 +129,19 @@ test('path editing on storage locations starts with an absolute path', () => {
   edit.props.onClick()
   assert.ok(state.includes('/'))
   assert.ok(!state.includes(`${ROOTS}/`))
+})
+
+test('directory safeguards support both compact and spaced kernel bundles', () => {
+  const compact = source
+    .replace(/const targetPath\s*=\s*selected\?\.path\s*\?\?\s*parent\?\.path\s*\?\?\s*null;/, 'const targetPath=selected?.path??parent?.path??null;')
+    .replace(/disabled:\s*parent\s*===\s*null\s*\|\|\s*loading\s*\|\|\s*parentInert\s*\|\|\s*draftPending,/, 'disabled:parent===null||loading||parentInert||draftPending,')
+    .replace(/const base\s*=\s*selected\?\.path\s*\?\?\s*parent\.path;/, 'const base=selected?.path??parent.path;')
+  const spaced = compact
+    .replace('const targetPath=selected?.path??parent?.path??null;', 'const targetPath = selected?.path ?? parent?.path ?? null;')
+    .replace('disabled:parent===null||loading||parentInert||draftPending,', 'disabled: parent === null || loading || parentInert || draftPending,')
+    .replace('const base=selected?.path??parent.path;', 'const base = selected?.path ?? parent.path;')
+  assert.notEqual(compact, spaced)
+  assert.equal(patchBrowseClient(compact), patchBrowseClient(spaced))
 })
 
 test('the picker adapts each active kernel once and refuses an unknown bundle without a partial patch', () => {

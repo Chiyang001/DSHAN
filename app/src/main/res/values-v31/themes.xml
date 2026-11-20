@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.Dshan.Launch" parent="Theme.Dshan.Launch.Base">
+        <item name="android:windowSplashScreenBackground">@color/launch_background</item>
+    </style>
+</resources>

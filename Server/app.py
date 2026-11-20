@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from flask import Flask, Response, jsonify, request
 from flask_sock import Sock
 from simple_websocket import ConnectionClosed
+from startup_reports import register_startup_reports
 
 MAX_FRAME = 128 * 1024
 SHORT_CODE_RE = re.compile(r"^[A-HJ-NP-Z2-9]{8}$")
@@ -246,6 +247,7 @@ def create_app(hub=None):
     app = Flask(__name__)
     app.config["SOCK_SERVER_OPTIONS"] = {"ping_interval": 25, "max_message_size": MAX_FRAME}
     app.config["MAX_CONTENT_LENGTH"] = MAX_FRAME
+    register_startup_reports(app, os.environ.get("STARTUP_REPORT_DIR"))
     hub = hub or Hub(max_clients=int(os.environ.get("MAX_CLIENTS", "96")))
     app.extensions["peer_hub"] = hub
     sock = Sock(app)

@@ -1,0 +1,11 @@
+<resources>
+    <color name="launch_background">#0A0A0A</color>
+    <style name="Theme.Dshan.Launch.Base" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/launch_background</item>
+        <item name="android:statusBarColor">@color/launch_background</item>
+        <item name="android:navigationBarColor">@color/launch_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+    <style name="Theme.Dshan.Launch" parent="Theme.Dshan.Launch.Base" />
+</resources>

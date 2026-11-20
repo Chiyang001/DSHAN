@@ -6,6 +6,9 @@ services:
     restart: unless-stopped
     environment:
       MAX_CLIENTS: "96"
+      STARTUP_REPORT_DIR: /var/lib/dshan/startup-reports
+    volumes:
+      - startup_reports:/var/lib/dshan/startup-reports
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8787/health', timeout=3).read() == b'ok'"]
       interval: 15s
@@ -60,5 +63,6 @@ services:
       - caddy_config:/config
     security_opt: ["no-new-privileges:true"]
 volumes:
+  startup_reports:
   caddy_data:
   caddy_config:

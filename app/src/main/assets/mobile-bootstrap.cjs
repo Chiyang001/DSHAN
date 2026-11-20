@@ -33,12 +33,12 @@ function addAndroidPluginWarning(runtime = __dirname) {
   if (original.includes('"data-android-plugin-warning": "v2"')) return
   // Replace the first version on previously downloaded kernels as well.
   const source = original.replace(/\(0, react_jsx_runtime\.jsx\)\("div", \{ role: "note", "data-android-plugin-warning": true,[^\n]*?\}\),\s*/, '')
-  const marker = /("data-plugin-panel": true,[\s\S]*?children: \[)/
+  const marker = /("data-plugin-panel"\s*:\s*true,[\s\S]*?children\s*:\s*\[)/
   if (!marker.test(source)) return
   const warning = '由于DSHAN在安卓本地运行，很多NPM插件并不支持在Android上运行，请选用支持的插件使用。'
   const banner = `(0, react_jsx_runtime.jsx)("div", { role: "note", "data-android-plugin-warning": "v2", style: { boxSizing: "border-box", flexShrink: 0, padding: "10px 12px", margin: "24px 0 -16px", borderRadius: 8, border: "1px solid #d99a284d", background: "#d99a281a", color: "inherit", fontSize: 13, lineHeight: 1.6, overflowWrap: "anywhere" }, children: ${JSON.stringify('⚠️ ' + warning)} }),`
   const updated = source.replace(marker, (match) => match + '\n' + banner)
-    .replace('className: PluginManagerPage_module_css_default.pageHead,',
+    .replace(/className:\s*PluginManagerPage_module_css_default\.pageHead,/,
       'className: PluginManagerPage_module_css_default.pageHead, style: { paddingTop: 0 },')
   fs.writeFileSync(client, updated)
 }
@@ -47,8 +47,27 @@ if (process.platform === 'android') {
   addAndroidPluginWarning()
   seedAndroidPreset(process.env.DSH_HOME)
   require('./android-network.cjs').install()
-  const { pathToFileURL } = require('node:url')
-  const { join } = require('node:path')
+  const { fileURLToPath, pathToFileURL } = require('node:url')
+  const { join, relative } = require('node:path')
+  const { existsSync, writeFileSync, renameSync } = require('node:fs')
+  const readyFile = process.env.DSH_ANDROID_URL_FILE
+  const runtimeUrl = pathToFileURL(__dirname + '/').href
+  let reportModules = Boolean(readyFile)
+  let nextModuleReport = 0
+  function reportModule(url) {
+    if (!reportModules || !url.startsWith(runtimeUrl)) return
+    const now = performance.now()
+    if (now < nextModuleReport) return
+    nextModuleReport = now + 75
+    try {
+      if (existsSync(readyFile)) { reportModules = false; return }
+      const status = `${readyFile}.startup`
+      writeFileSync(`${status}.tmp`, relative(__dirname, fileURLToPath(url)), { mode: 0o600 })
+      renameSync(`${status}.tmp`, status)
+    } catch {
+      reportModules = false
+    }
+  }
   const adapter = pathToFileURL(join(__dirname, 'android-flock.cjs')).href
   const nativeCommandShim = pathToFileURL(join(__dirname, 'android-native-command-shim.mjs')).href
   const searchAdapter = pathToFileURL(join(__dirname, 'android-search.js')).href
@@ -76,6 +95,7 @@ if (process.platform === 'android') {
       return nextResolve(specifier, context)
     },
     load(url, context, nextLoad) {
+      reportModule(url)
       const result = nextLoad(url, context)
       // The embedded Android process has no executable Node on PATH. Give the
       // official profile manager a packaged Node launcher and the bundled pnpm.

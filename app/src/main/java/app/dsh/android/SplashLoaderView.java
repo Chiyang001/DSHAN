@@ -3,40 +3,37 @@ package app.dsh.android;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.LinearGradient;
-import android.graphics.Shader;
 
-/** Indeterminate light sweep, without suggesting a measured percentage. */
+/** A short, constant-width mark travels along the status rule. */
 final class SplashLoaderView extends AmbientAnimationView {
+    private static final float CYCLE_SECONDS = 2.8f;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private Shader light;
-    private final android.graphics.Matrix matrix = new android.graphics.Matrix();
+    private final float density;
     private boolean failed;
+
     SplashLoaderView(Context context) {
         super(context);
+        density = getResources().getDisplayMetrics().density;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
-    void setFailed(boolean value) { failed = value; invalidate(); }
-    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-        if (w > 0) light = new LinearGradient(0, 0, w * .55f, 0,
-            new int[] {0x008BBEFF, 0xFFB4D7FF, 0x008BBEFF},
-            new float[] {0, .5f, 1}, Shader.TileMode.CLAMP);
+
+    void setFailed(boolean failed) {
+        this.failed = failed;
+        setMotionPaused(failed);
     }
+
     @Override protected void onDraw(Canvas canvas) {
-        float w = getWidth(), h = getHeight();
-        float thickness = getResources().getDisplayMetrics().density * 2;
-        float top = (getHeight() - thickness) / 2;
-        paint.setShader(null);
-        paint.setColor(failed ? 0xFFAC7972 : 0xFF243249);
-        canvas.drawRoundRect(0, top, w, top + thickness, thickness, thickness, paint);
-        if (failed || light == null) return;
-        float phase = (seconds % 2.6f) / 2.6f;
-        float x = -w * .55f + phase * w * 1.55f;
-        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) x = w * .225f;
-        matrix.setTranslate(x, 0);
-        light.setLocalMatrix(matrix);
-        paint.setShader(light);
-        canvas.drawRoundRect(0, top, w, top + thickness, thickness, thickness, paint);
-        paint.setShader(null);
+        float width = getWidth();
+        float top = (getHeight() - density) * .5f;
+        paint.setColor(failed ? 0xFF555555 : 0xFF353535);
+        canvas.drawRect(0, top, width, top + density, paint);
+        if (failed) return;
+
+        float length = Math.min(38f * density, width * .2f);
+        float phase = ((seconds + .45f) % CYCLE_SECONDS) / CYCLE_SECONDS;
+        float ease = phase * phase * (3f - 2f * phase);
+        float left = -length + (width + length) * ease;
+        paint.setColor(0xFFF3F3F3);
+        canvas.drawRect(Math.max(0, left), top, Math.min(width, left + length), top + density, paint);
     }
 }

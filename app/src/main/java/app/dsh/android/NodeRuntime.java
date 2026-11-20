@@ -1,27 +1,41 @@
 package app.dsh.android;
 
 import android.content.Context;
+import android.os.FileObserver;
+import android.os.SystemClock;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.function.Consumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 final class NodeRuntime {
+    private static final String BOOT_ENTRY = "node_modules/@deepseek-ai/dsh/lib/bin.js";
+    private static final String EXTRACTING = "正在解包运行环境…";
+    private static final String APPLYING_ANDROID = "正在加载 Android 适配…";
+    private static final String STARTING_KERNEL = "正在启动 Harness 内核…";
     private static boolean started;
     private static volatile boolean awaitingKernelHealth;
+    private static volatile boolean bridgeLoaded;
+    private static native byte[] readStartupOutput();
+    private static native void clearStartupOutput();
     private static native int start(String home, String cache, String dshHome,
                                     String token, String script, String patch, String storageRoot, String flockLibrary);
 
-    static synchronized void launch(Context context, String token, Status callback) {
+    static synchronized void launch(Context context, String token, StartupReport report, StartupStatus callback) {
         if (started) return;
         started = true;
         new Thread(() -> {
             try {
                 // Keep linker errors inside the startup error reporting path;
                 // a failed static initializer permanently poisons this class.
+                callback.update(StartupPhase.PROGRESS, "正在加载原生运行库…", "libnode.so");
                 System.loadLibrary("node");
+                callback.update(StartupPhase.PROGRESS, "正在加载原生运行库…", "libdshbridge.so");
                 System.loadLibrary("dshbridge");
+                bridgeLoaded = true;
                 File home = context.getNoBackupFilesDir();
                 File bundledRuntime = new File(home, "runtime");
                 File runtime = bundledRuntime;
@@ -31,30 +45,37 @@ final class NodeRuntime {
                 String ready = marker.exists() ? new String(java.nio.file.Files.readAllBytes(marker.toPath()),
                     java.nio.charset.StandardCharsets.UTF_8) : "";
                 if (!revision.equals(ready)) {
-                    callback.update("正在解包官方 Harness 运行环境…");
-                    extract(context, runtime);
+                    callback.update(StartupPhase.PROGRESS, EXTRACTING, "runtime.zip");
+                    deleteRecursive(runtime);
+                    extract(context, runtime, fileProgress(callback, EXTRACTING));
                     java.nio.file.Files.write(marker.toPath(), revision.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 }
                 File selection = new File(home, "kernel-selection.json");
                 if (selection.exists()) {
+                    callback.update(StartupPhase.PROGRESS, "正在检查已启用的内核…", selection.getName());
                     try {
                         org.json.JSONObject selected = readJson(selection);
                         runtime = validatedKernel(home, selected.getString("active"));
                         awaitingKernelHealth = selected.optBoolean("pending", false);
                     } catch (Exception invalid) {
-                        callback.update("更新内核不可用，正在恢复内置内核…");
+                        callback.update(StartupPhase.PROGRESS, "正在恢复内置内核…", selection.getName());
                         writeJson(selection, new org.json.JSONObject().put("active", bundledRuntime.getAbsolutePath()).put("pending", false));
                         runtime = bundledRuntime;
                     }
                 }
+                report.kernel(readJson(new File(runtime, "node_modules/@deepseek-ai/dsh/package.json")).getString("version"));
+                Consumer<String> showAsset = fileProgress(callback, APPLYING_ANDROID);
+                showAsset.accept("android-host.js");
                 overlayAsset(context, "android-host.js", new File(runtime, "android-host.js"));
                 // Older downloaded kernels skipped sharp's WASM fallback as an
                 // optional dependency. Supply it without replacing their core.
                 if (!runtime.equals(bundledRuntime)) {
                     for (String pkg : new String[] {"@img/sharp-wasm32", "@emnapi/runtime", "tslib", "pnpm"}) {
                         File destination = new File(runtime, "node_modules/" + pkg);
-                        if (!new File(destination, "package.json").exists())
+                        if (!new File(destination, "package.json").exists()) {
+                            showAsset.accept("node_modules/" + pkg);
                             copyTree(new File(bundledRuntime, "node_modules/" + pkg), destination);
+                        }
                     }
                 }
                 // Existing downloaded kernels predate the upstream inventory's
@@ -68,31 +89,20 @@ final class NodeRuntime {
                 File androidSettings = new File(runtime, "android-settings");
                 if (!androidSettings.exists() && !androidSettings.mkdirs()) throw new Exception("无法创建 Android 设置目录");
                 for (String name : new String[] {"package.json", "index.js", "client.js", "kernel-updater.js", "kernel-worker.js"}) {
-                    overlayAsset(context, "android-settings/" + name, new File(androidSettings, name));
+                    String asset = "android-settings/" + name;
+                    showAsset.accept(asset);
+                    overlayAsset(context, asset, new File(runtime, asset));
                 }
                 ensurePeerClient(bundledRuntime);
-                overlayAsset(context, "android-tools.js", new File(runtime, "android-tools.js"));
-                overlayAsset(context, "android-loop-guard.js", new File(runtime, "android-loop-guard.js"));
-                overlayAsset(context, "android-fast-screen.js", new File(runtime, "android-fast-screen.js"));
-                overlayAsset(context, "android-coordinate-scale.js", new File(runtime, "android-coordinate-scale.js"));
-                overlayAsset(context, "android-ui-parse.js", new File(runtime, "android-ui-parse.js"));
-                overlayAsset(context, "android-screen-targets.js", new File(runtime, "android-screen-targets.js"));
-                overlayAsset(context, "android-screen-annotate.js", new File(runtime, "android-screen-annotate.js"));
-                overlayAsset(context, "mobile-bootstrap.cjs", new File(runtime, "mobile-bootstrap.cjs"));
-                overlayAsset(context, "android-flock.cjs", new File(runtime, "android-flock.cjs"));
-                overlayAsset(context, "android-network.cjs", new File(runtime, "android-network.cjs"));
-                overlayAsset(context, "android-native-command.cjs", new File(runtime, "android-native-command.cjs"));
-                overlayAsset(context, "android-native-command-shim.mjs", new File(runtime, "android-native-command-shim.mjs"));
-                overlayAsset(context, "android-fs-search.js", new File(runtime, "android-fs-search.js"));
-                overlayAsset(context, "android-search.js", new File(runtime, "android-search.js"));
-                overlayAsset(context, "android-plugin-policy.cjs", new File(runtime, "android-plugin-policy.cjs"));
-                overlayAsset(context, "android-package-manager.cjs", new File(runtime, "android-package-manager.cjs"));
-                overlayAsset(context, "android-directory-picker.js",
-                    new File(runtime, "android-directory-picker.js"));
-                overlayAsset(context, "android-directory-picker-backend.js",
-                    new File(runtime, "android-directory-picker-backend.js"));
-                overlayAsset(context, "android.patch.template.yml",
-                    new File(runtime, "android.patch.template.yml"));
+                for (String asset : new String[] {"android-tools.js", "android-loop-guard.js", "android-fast-screen.js",
+                        "android-coordinate-scale.js", "android-ui-parse.js", "android-screen-targets.js",
+                        "android-screen-annotate.js", "mobile-bootstrap.cjs", "android-flock.cjs", "android-network.cjs",
+                        "android-native-command.cjs", "android-native-command-shim.mjs", "android-fs-search.js",
+                        "android-search.js", "android-plugin-policy.cjs", "android-package-manager.cjs",
+                        "android-directory-picker.js", "android-directory-picker-backend.js", "android.patch.template.yml"}) {
+                    showAsset.accept(asset);
+                    overlayAsset(context, asset, new File(runtime, asset));
+                }
                 File dshHome = new File(home, "dsh-home");
                 if (!dshHome.exists() && !dshHome.mkdirs()) throw new Exception("无法创建 Harness 数据目录");
                 File patch = new File(runtime, "android.patch.yml");
@@ -103,6 +113,7 @@ final class NodeRuntime {
                 String pluginPath = new File(runtime, "android-tools.js").getAbsolutePath().replace('\\', '/');
                 String hostPath = new File(runtime, "android-host.js").getAbsolutePath().replace('\\', '/');
                 String pickerPath = new File(runtime, "android-directory-picker.js").getAbsolutePath().replace('\\', '/');
+                showAsset.accept(patch.getName());
                 java.nio.file.Files.write(patch.toPath(), template
                     .replace("__PLUGIN_PATH__", pluginPath)
                     .replace("__ANDROID_SEARCH_PATH__", new File(runtime, "android-fs-search.js").getAbsolutePath().replace('\\', '/'))
@@ -112,28 +123,37 @@ final class NodeRuntime {
                     .replace("__DIRECTORY_PICKER_PATH__", pickerPath)
                     .getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 clearNodeCompileCache(context.getCacheDir());
-                callback.update("正在启动官方 DeepSeek Harness…");
+                callback.update(StartupPhase.STARTING, STARTING_KERNEL, BOOT_ENTRY);
                 if (awaitingKernelHealth) {
                     new Thread(() -> {
                         try { Thread.sleep(120000); } catch (InterruptedException ignored) { return; }
-                        if (awaitingKernelHealth) rollbackKernel(context);
+                        if (rollbackKernel(context)) callback.update(StartupPhase.FAILED,
+                            "新内核启动超时", "已选回原内核，点击重试以重新启动。");
                     }, "dsh-kernel-watchdog").start();
                 }
-                File script = new File(runtime, "node_modules/@deepseek-ai/dsh/lib/bin.js");
+                File script = new File(runtime, BOOT_ENTRY);
                 String storageRoot = android.os.Environment.getExternalStorageDirectory().getAbsolutePath();
-                int code = start(home.getAbsolutePath(), context.getCacheDir().getAbsolutePath(),
-                    dshHome.getAbsolutePath(), token, script.getAbsolutePath(), patch.getAbsolutePath(),
-                    storageRoot, context.getApplicationInfo().nativeLibraryDir + "/libdshflock.so");
-                callback.update("Harness 已退出，代码 " + code + ": " + recentLog(home));
-                if (awaitingKernelHealth) rollbackKernel(context);
+                int code;
+                FileObserver modules = observeStartupModules(urlFile, callback);
+                try {
+                    code = start(home.getAbsolutePath(), context.getCacheDir().getAbsolutePath(),
+                        dshHome.getAbsolutePath(), token, script.getAbsolutePath(), patch.getAbsolutePath(),
+                        storageRoot, context.getApplicationInfo().nativeLibraryDir + "/libdshflock.so");
+                } finally {
+                    modules.stopWatching();
+                }
+                report.signal("node_exit_" + code);
+                boolean restored = rollbackKernel(context);
+                callback.update(StartupPhase.FAILED, "Harness 已退出", "退出代码 " + code
+                    + (restored ? "。已选回原内核，点击重试以重新启动。" : "。"));
             } catch (Throwable error) {
-                String detail = error.getMessage();
-                if (error instanceof java.io.FileNotFoundException && "runtime.zip".equals(detail)) {
+                report.error(error);
+                String detail = error.getClass().getSimpleName();
+                if (error instanceof java.io.FileNotFoundException && "runtime.zip".equals(error.getMessage())) {
                     detail = "未找到 runtime.zip，请先运行 ./scripts/prepare-runtime.ps1 并重新安装 APK";
                 }
-                callback.update("Harness 启动失败：" + detail);
-                android.util.Log.e("DSHAndroid", "Node runtime failed", error);
-                if (awaitingKernelHealth) rollbackKernel(context);
+                if (rollbackKernel(context)) detail += "。已选回原内核，点击重试以重新启动。";
+                callback.update(StartupPhase.FAILED, "Harness 启动失败", detail);
             }
         }, "dsh-node").start();
     }
@@ -157,7 +177,7 @@ final class NodeRuntime {
         File bundled = new File(home, "runtime").getCanonicalFile();
         String kernels = new File(home, "kernels").getCanonicalPath() + File.separator;
         if (!kernel.equals(bundled) && !kernel.getCanonicalPath().startsWith(kernels)) throw new SecurityException("内核目录无效");
-        if (!new File(kernel, "node_modules/@deepseek-ai/dsh/lib/bin.js").isFile()) throw new Exception("内核启动文件不存在");
+        if (!new File(kernel, BOOT_ENTRY).isFile()) throw new Exception("内核启动文件不存在");
         return kernel;
     }
 
@@ -189,39 +209,41 @@ final class NodeRuntime {
         } catch (Exception error) { android.util.Log.e("DSHAndroid", "Kernel health confirmation failed", error); }
     }
 
-    private static synchronized void rollbackKernel(Context context) {
-        if (!awaitingKernelHealth) return;
+    private static synchronized boolean rollbackKernel(Context context) {
         try {
             File home = context.getNoBackupFilesDir();
             File selection = new File(home, "kernel-selection.json");
+            if (!selection.isFile()) return false;
             org.json.JSONObject selected = readJson(selection);
+            if (!selected.optBoolean("pending")) return false;
             String previous = selected.optString("previous", new File(home, "runtime").getAbsolutePath());
             File restored;
             try { restored = validatedKernel(home, previous); }
             catch (Exception ignored) { restored = new File(home, "runtime"); }
             writeJson(selection, new org.json.JSONObject().put("active", restored.getAbsolutePath()).put("pending", false));
             awaitingKernelHealth = false;
-            restartApp(context);
+            return true;
         } catch (Exception error) { android.util.Log.e("DSHAndroid", "Kernel rollback failed", error); }
+        return false;
     }
 
-    private static void restartApp(Context context) throws Exception {
+    static void retry(Context context) {
+        rollbackKernel(context);
+        restartApp(context);
+    }
+
+    private static void restartApp(Context context) {
         context.startActivity(new android.content.Intent(context, RestartActivity.class)
             .putExtra("previousPid", android.os.Process.myPid())
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 
-    static String recentLog(File home) {
-        File file = new File(home, "dsh-node.log");
-        if (!file.exists()) return "未生成运行日志";
-        try (java.io.RandomAccessFile input = new java.io.RandomAccessFile(file, "r")) {
-            long size = input.length();
-            input.seek(Math.max(0, size - 1024));
-            byte[] bytes = new byte[(int) Math.min(size, 1024)];
-            input.readFully(bytes);
-            String value = new String(bytes, java.nio.charset.StandardCharsets.UTF_8).trim();
-            return value.length() > 280 ? value.substring(value.length() - 280) : value;
-        } catch (Exception error) { return "无法读取运行日志"; }
+    static byte[] startupOutput() {
+        return bridgeLoaded ? readStartupOutput() : null;
+    }
+
+    static void discardStartupOutput() {
+        if (bridgeLoaded) clearStartupOutput();
     }
 
     private static void clearNodeCompileCache(File cacheDir) {
@@ -234,7 +256,7 @@ final class NodeRuntime {
     }
 
     private static void deleteRecursive(File file) {
-        if (file.isDirectory()) {
+        if (java.nio.file.Files.isDirectory(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             File[] children = file.listFiles();
             if (children != null) for (File child : children) deleteRecursive(child);
         }
@@ -250,7 +272,39 @@ final class NodeRuntime {
         } catch (java.io.FileNotFoundException ignored) { }
     }
 
-    private static void extract(Context context, File target) throws Exception {
+    private static Consumer<String> fileProgress(StartupStatus callback, String summary) {
+        return new Consumer<>() {
+            private long nextUpdate;
+
+            @Override public void accept(String file) {
+                long now = SystemClock.elapsedRealtime();
+                if (now < nextUpdate) return;
+                nextUpdate = now + 50;
+                callback.update(StartupPhase.PROGRESS, summary, file);
+            }
+        };
+    }
+
+    private static FileObserver observeStartupModules(File urlFile, StartupStatus callback) {
+        File folder = urlFile.getParentFile();
+        File report = new File(folder, urlFile.getName() + ".startup");
+        FileObserver observer = new FileObserver(folder, FileObserver.MOVED_TO | FileObserver.CLOSE_WRITE) {
+            @Override public void onEvent(int event, String path) {
+                if (urlFile.getName().equals(path)) {
+                    stopWatching();
+                } else if (report.getName().equals(path) && !urlFile.isFile()) {
+                    try {
+                        String module = new String(java.nio.file.Files.readAllBytes(report.toPath()), StandardCharsets.UTF_8);
+                        callback.update(StartupPhase.PROGRESS, STARTING_KERNEL, module);
+                    } catch (java.io.IOException ignored) { }
+                }
+            }
+        };
+        observer.startWatching();
+        return observer;
+    }
+
+    private static void extract(Context context, File target, Consumer<String> showFile) throws Exception {
         if (!target.exists() && !target.mkdirs()) throw new Exception("无法创建运行环境目录");
         String root = target.getCanonicalPath() + File.separator;
         try (InputStream asset = context.getAssets().open("runtime.zip");
@@ -263,6 +317,7 @@ final class NodeRuntime {
                 if (entry.isDirectory()) {
                     if (!file.exists() && !file.mkdirs()) throw new Exception("创建目录失败：" + file);
                 } else {
+                    showFile.accept(entry.getName());
                     File parent = file.getParentFile();
                     if (!parent.exists() && !parent.mkdirs()) throw new Exception("创建目录失败：" + parent);
                     try (FileOutputStream out = new FileOutputStream(file)) {
@@ -296,4 +351,8 @@ final class NodeRuntime {
     }
 
     interface Status { void update(String message); }
+
+    enum StartupPhase { PROGRESS, STARTING, FAILED }
+
+    interface StartupStatus { void update(StartupPhase phase, String summary, String detail); }
 }

@@ -98,7 +98,9 @@ Root 模式下，主屏点击、滑动、按键、截图和设备 shell 命令�
 | Gradle | 8.13 |
 | JavaScript | Node / npm |
 
-应用默认内置官方 npm 版本 `@deepseek-ai/dsh@0.2.1-rc.2`（2026-10-23 核对官方 `latest`），配套 `@deepseek-ai/dsh-tools` 使用同一版本，以及 [nodejs-mobile](https://github.com/fogtape/nodejs-mobile) 的 Node 24 Android `libnode.so`。首次构建先运行下载脚本，它会校验运行时的 SHA-256。
+应用默认内置官方 npm `latest` 版本 `@deepseek-ai/dsh@0.2.2-rc.5`（2026-11-20 核对），配套 `@deepseek-ai/dsh-tools` 使用同一版本。Android 运行时使用 [nodejs-mobile](https://github.com/fogtape/nodejs-mobile) 提供的 Node 24 `libnode.so`。首次构建先运行下载脚本，它会校验运行时的 SHA-256。
+
+启动失败时，点击 **上传日志** 可将启动阶段、应用与内核版本、错误类型和代码位置发送给 DSHAN 的诊断服务，并获取反馈编号。上传失败时可通过 Android 分享同一份诊断。报告不含原始日志、会话、密钥或用户文件路径。启动成功或生成脱敏报告后会清空内存中的原始启动输出。新下载的内核启动失败时会选回原内核，在失败页点击 **重试** 即可重新启动。
 
 ### 构建命令
 

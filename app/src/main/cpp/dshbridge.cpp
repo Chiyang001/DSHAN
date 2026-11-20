@@ -2,10 +2,57 @@
 #include <node.h>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 #include <unistd.h>
 #include <fcntl.h>
+
+namespace {
+constexpr size_t startupLogLimit = 64 * 1024;
+std::mutex startupLogMutex;
+std::string startupLog;
+bool captureStartupLog = true;
+
+void redirectStartupOutput() {
+    int ends[2];
+    if (pipe2(ends, O_CLOEXEC) != 0) return;
+    std::thread([input = ends[0]] {
+        char buffer[4096];
+        for (;;) {
+            ssize_t bytes = TEMP_FAILURE_RETRY(read(input, buffer, sizeof(buffer)));
+            if (bytes <= 0) break;
+            std::lock_guard<std::mutex> lock(startupLogMutex);
+            if (!captureStartupLog) continue;
+            startupLog.append(buffer, static_cast<size_t>(bytes));
+            if (startupLog.size() > startupLogLimit) startupLog.erase(0, startupLog.size() - startupLogLimit);
+        }
+        close(input);
+    }).detach();
+    dup2(ends[1], STDOUT_FILENO);
+    dup2(ends[1], STDERR_FILENO);
+    close(ends[1]);
+}
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_dsh_android_NodeRuntime_readStartupOutput(JNIEnv* env, jclass) {
+    std::lock_guard<std::mutex> lock(startupLogMutex);
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(startupLog.size()));
+    if (bytes != nullptr && !startupLog.empty()) {
+        env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(startupLog.size()),
+            reinterpret_cast<const jbyte*>(startupLog.data()));
+    }
+    return bytes;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_dsh_android_NodeRuntime_clearStartupOutput(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(startupLogMutex);
+    captureStartupLog = false;
+    std::string().swap(startupLog);
+}
 
 static std::string utf(JNIEnv* env, jstring value) {
     const char* chars = env->GetStringUTFChars(value, nullptr);
@@ -44,13 +91,7 @@ Java_app_dsh_android_NodeRuntime_start(JNIEnv* env, jclass,
     setenv("SHELL", "/system/bin/sh", 1);
     setenv("TERM", "xterm-256color", 1);
     chdir(homePath.c_str());
-    std::string logPath = homePath + "/dsh-node.log";
-    int logFd = open(logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (logFd >= 0) {
-        dup2(logFd, STDOUT_FILENO);
-        dup2(logFd, STDERR_FILENO);
-        close(logFd);
-    }
+    redirectStartupOutput();
 
     std::string preloadPath = scriptPath.substr(0, scriptPath.find("/node_modules/")) + "/mobile-bootstrap.cjs";
     std::vector<std::string> args = {"node", "--expose-internals", "--require", preloadPath,

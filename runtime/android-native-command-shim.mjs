@@ -1,20 +1,9 @@
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const require = createRequire(import.meta.url)
-const bridge = require('./android-native-command.cjs')
-const original = await import(pathToFileURL(join(here, 'node_modules/@deepseek-ai/dsh-native-command/lib/index.js')).href)
+// Keep upstream exports available to newer kernels while overriding Android file actions.
+export * from './node_modules/@deepseek-ai/dsh-native-command/lib/index.js'
 
-export const {
-  desktopApplicationIcon,
-  desktopDataDirectories,
-  desktopEntryFields,
-  nativeFileManager,
-  revealNativePath,
-  runNativeCommand,
-} = original
+const bridge = createRequire(import.meta.url)('./android-native-command.cjs')
 
 export const openNativePath = bridge.openNativePath
 export const openNativeTextFile = bridge.openNativeTextFile

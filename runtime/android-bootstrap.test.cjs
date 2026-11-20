@@ -1,10 +1,30 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { spawnSync } = require('node:child_process')
-const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = require('node:fs')
-const { join } = require('node:path')
+const { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } = require('node:fs')
+const { dirname, join } = require('node:path')
 const { tmpdir } = require('node:os')
 const { pathToFileURL } = require('node:url')
+const { Script } = require('node:vm')
+
+test('Android plugin notice survives the bundled kernel minification', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'dshan-plugin-notice-'))
+  const clientPath = 'node_modules/@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js'
+  const client = join(temp, clientPath)
+  try {
+    mkdirSync(dirname(client), { recursive: true })
+    copyFileSync(join(__dirname, clientPath), client)
+    const { addAndroidPluginWarning } = require('./mobile-bootstrap.cjs')
+    addAndroidPluginWarning(temp)
+    const updated = readFileSync(client, 'utf8')
+    assert.match(updated, /"data-android-plugin-warning": "v2"/)
+    new Script(updated)
+    addAndroidPluginWarning(temp)
+    assert.equal(readFileSync(client, 'utf8'), updated)
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+})
 
 test('real Android bootstrap adapts native-command for ESM and CommonJS plugins', () => {
   const temp = mkdtempSync(join(tmpdir(), 'dshan-plugin-interop-'))
@@ -31,50 +51,25 @@ test('real Android bootstrap adapts native-command for ESM and CommonJS plugins'
   } finally { rmSync(temp, { recursive: true, force: true }) }
 })
 
-test('Android bootstrap redirects native-command to the Android shim', () => {
+test('Android native-command shim exposes new upstream exports and overrides Android file actions', async () => {
   const temp = mkdtempSync(join(tmpdir(), 'dshan-native-command-test-'))
   try {
-    const native = join(temp, 'node_modules/@deepseek-ai/dsh-native-command/lib/index.js')
-    mkdirSync(require('node:path').dirname(native), { recursive: true })
-    writeFileSync(join(require('node:path').dirname(native), 'package.json'), '{"type":"module"}')
-    writeFileSync(native, `function canOpenNativePath() { return false }
-function runNativeCommand() {}
-export { canOpenNativePath, runNativeCommand };`)
+    const native = join(temp, 'node_modules/@deepseek-ai/dsh-native-command')
+    const entry = join(native, 'lib/index.js')
+    mkdirSync(dirname(entry), { recursive: true })
+    writeFileSync(join(native, 'package.json'), '{"type":"module"}')
+    writeFileSync(entry, `export function isWsl() { return false }
+export function canOpenNativePath() { return false }
+export async function openNativePath() { throw new Error('desktop file action') }`)
     const shim = join(temp, 'android-native-command-shim.mjs')
-    const bridge = join(temp, 'android-native-command.cjs')
-    writeFileSync(bridge, `exports.canOpenNativePath = () => true
-exports.openNativeTextFile = async () => {}
-exports.openNativePath = async () => {}`)
-    writeFileSync(shim, `import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-const here = dirname(fileURLToPath(import.meta.url))
-const bridge = createRequire(import.meta.url)('./android-native-command.cjs')
-const original = await import(pathToFileURL(join(here, 'node_modules/@deepseek-ai/dsh-native-command/lib/index.js')).href)
-export const { runNativeCommand } = original
-export const canOpenNativePath = bridge.canOpenNativePath
-export const openNativeTextFile = bridge.openNativeTextFile
-export const openNativePath = bridge.openNativePath`)
-    writeFileSync(join(temp, 'mobile-bootstrap.cjs'), `const Module = require('node:module')
-const { pathToFileURL } = require('node:url')
-const { join } = require('node:path')
-const nativeCommandShim = pathToFileURL(join(__dirname, 'android-native-command-shim.mjs')).href
-Module.registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === '@deepseek-ai/dsh-native-command') return { url: nativeCommandShim, shortCircuit: true }
-    return nextResolve(specifier, context)
-  },
-})`)
-    const code = `
-      Object.defineProperty(process, 'platform', { value: 'android' });
-      require(${JSON.stringify(join(temp, 'mobile-bootstrap.cjs'))});
-      (async () => {
-        const mod = await import('@deepseek-ai/dsh-native-command');
-        assert.equal(mod.canOpenNativePath(), true);
-      })().catch(e => { console.error(e); process.exitCode = 1 });
-    `
-    const result = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', cwd: temp })
-    assert.equal(result.status, 0, result.stderr || result.stdout)
+    copyFileSync(join(__dirname, 'android-native-command-shim.mjs'), shim)
+    copyFileSync(join(__dirname, 'android-native-command.cjs'), join(temp, 'android-native-command.cjs'))
+    const plugin = join(temp, 'plugin.mjs')
+    writeFileSync(plugin, `export { isWsl, canOpenNativePath, openNativePath } from './android-native-command-shim.mjs'`)
+    const { isWsl, canOpenNativePath, openNativePath } = await import(pathToFileURL(plugin).href)
+    assert.equal(isWsl(), false)
+    assert.equal(canOpenNativePath(), true)
+    await assert.rejects(openNativePath('relative.pdf'), /absolute Android/)
   } finally { rmSync(temp, { recursive: true, force: true }) }
 })
 
