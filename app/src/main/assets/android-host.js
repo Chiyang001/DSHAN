@@ -316,8 +316,20 @@ export function apply(ctx) {
     table.push({ kind: 'script', placement: 'body', text: ANDROID_MOBILE_SCRIPT })
   })
   ctx.inject(['connection', 'webServer'], ready => {
-    const port = ready.webServer.port
-    const url = ready.connection.authenticatedUrl(`http://127.0.0.1:${port}/`)
-    if (process.env.DSH_ANDROID_URL_FILE) writeFileSync(process.env.DSH_ANDROID_URL_FILE, url)
+    const file = process.env.DSH_ANDROID_URL_FILE
+    if (!file) return
+    const origin = () => `http://127.0.0.1:${ready.webServer.port}`
+    if (typeof ready.connection.authenticatedUrl === 'function') {
+      writeFileSync(file, ready.connection.authenticatedUrl(`${origin()}/`))
+      return
+    }
+    ready.on('webserver/entry-url', (_baseUrl, entries) => {
+      // The token provider adds its entry during the same synchronous event.
+      queueMicrotask(() => {
+        const entry = entries.find(({ label, url }) => label === 'dsh web'
+          && URL.canParse(url) && new URL(url).origin === origin())
+        if (entry) writeFileSync(file, entry.url)
+      })
+    })
   })
 }

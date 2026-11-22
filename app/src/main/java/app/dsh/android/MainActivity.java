@@ -395,7 +395,7 @@ public class MainActivity extends Activity {
         retry.setText("重试");
         retry.setOnClickListener(view -> retryStartup());
         content.addView(retry);
-        content.addView(startupReport.button(this));
+        content.addView(startupReport.shareButton(this));
         Button settings = new Button(this);
         settings.setText("打开系统设置");
         settings.setOnClickListener(view -> {

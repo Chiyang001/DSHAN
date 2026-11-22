@@ -87,6 +87,8 @@ Root 模式下，主屏点击、滑动、按键、截图和设备 shell 命令�
 | 更新范围 | 仅更新 DSH 内核及依赖，不升级 APK 内置 Node.js |
 | 兼容性检查 | Node 不兼容时显示原因并禁止更新 |
 
+Alpha `0.2.3-alpha.2` 需要 Node.js 24.22.3 或满足其要求的更高版本。使用旧 APK 的用户可先覆盖安装内置 Node.js 24.22.3 的 DSHAN 1.4.0，再到设置中检查 Alpha 更新。
+
 ## 从源码构建
 
 ### 环境要求
@@ -98,13 +100,19 @@ Root 模式下，主屏点击、滑动、按键、截图和设备 shell 命令�
 | Gradle | 8.13 |
 | JavaScript | Node / npm |
 
-应用默认内置官方 npm `latest` 版本 `@deepseek-ai/dsh@0.2.2-rc.5`（2026-11-20 核对），配套 `@deepseek-ai/dsh-tools` 使用同一版本。Android 运行时使用 [nodejs-mobile](https://github.com/fogtape/nodejs-mobile) 提供的 Node 24 `libnode.so`。首次构建先运行下载脚本，它会校验运行时的 SHA-256。
+应用默认内置官方 npm `latest` 版本 `@deepseek-ai/dsh@0.2.2-rc.5`（2026-11-20 核对），配套 `@deepseek-ai/dsh-tools` 使用同一版本。Android 运行时使用 Node.js 24.22.3 源码和 [nodejs-mobile](https://github.com/fogtape/nodejs-mobile) 的移动端补丁构建。
 
-启动失败时，点击 **上传日志** 可将启动阶段、应用与内核版本、错误类型和代码位置发送给 DSHAN 的诊断服务，并获取反馈编号。上传失败时可通过 Android 分享同一份诊断。报告不含原始日志、会话、密钥或用户文件路径。启动成功或生成脱敏报告后会清空内存中的原始启动输出。新下载的内核启动失败时会选回原内核，在失败页点击 **重试** 即可重新启动。
+启动失败时，点击 **分享日志** 会直接打开 Android 系统分享面板。脱敏报告包含启动阶段、应用与内核版本、错误类型和代码位置。启动成功或生成脱敏报告后会清空内存中的原始启动输出。新下载的内核启动失败时会选回原内核，在失败页点击 **重试** 即可重新启动。
 
 ### 构建命令
 
-在项目根目录运行：
+首次构建或升级 Node.js 后，在 Linux 或 WSL 中进入项目根目录，使用 Linux 版 Android NDK r27d 生成 Android ARM64 运行时归档。需要 `curl`、`git`、`make`、Clang、Python 3、`rsync` 和 C/C++ 标准库开发文件。脚本会校验 Node.js 源码的 SHA-256。
+
+```bash
+bash scripts/build-node-android.sh /path/to/android-ndk-r27d
+```
+
+在 Windows PowerShell 的项目根目录运行：
 
 ```powershell
 npx --yes node@24 --version

@@ -78,9 +78,9 @@ final class SplashView extends FrameLayout {
         add(content, detailText, -1, -2, 7);
         failureActions = new LinearLayout(activity);
         failureActions.setOrientation(LinearLayout.VERTICAL);
-        Button upload = report.button(activity);
-        UiKit.styleSecondaryButton(upload, activity);
-        add(failureActions, upload, -1, -2, 0);
+        Button share = report.shareButton(activity);
+        UiKit.styleSecondaryButton(share, activity);
+        add(failureActions, share, -1, -2, 0);
         Button retryButton = new Button(activity);
         retryButton.setText("重试");
         UiKit.styleSecondaryButton(retryButton, activity);

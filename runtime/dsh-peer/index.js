@@ -174,8 +174,15 @@ export function apply(ctx, config = {}) {
   };
   // Device pairing outlives sessions. Each incoming call resolves live tools and uses their local permission pipeline.
   ctx.inject(['webServer', 'connection'], scope => {
-    scope.effect(() => scope.webServer.register({ kind: 'exact', path: '/peer/messages', async handler(req, res) {
-      if (!scope.connection.authorizeIndex(req, res)) return;
+    const authorize = (req, res, webPeer) => {
+      if (typeof scope.connection.authorizeIndex === 'function') return scope.connection.authorizeIndex(req, res);
+      if (webPeer) return true;
+      res.writeHead(401);
+      res.end();
+      return false;
+    };
+    scope.effect(() => scope.webServer.register({ kind: 'exact', path: '/peer/messages', auth: 'required', async handler(req, res, webPeer) {
+      if (!authorize(req, res, webPeer)) return;
       res.setHeader('cache-control', 'no-store'); res.setHeader('content-type', 'application/json; charset=utf-8');
       try {
         if (req.method === 'GET') { res.end(JSON.stringify(await linked.overview())); return; }
@@ -186,16 +193,16 @@ export function apply(ctx, config = {}) {
         res.end(JSON.stringify(await linked.action(JSON.parse(body))));
       } catch (error) { res.writeHead(400); res.end(JSON.stringify({ error: error.message })); }
     } }), 'Linked messages API');
-    scope.effect(() => scope.webServer.register({ kind: 'exact', path: '/peer/messages/events', handler(req, res) {
-      if (!scope.connection.authorizeIndex(req, res)) return;
+    scope.effect(() => scope.webServer.register({ kind: 'exact', path: '/peer/messages/events', auth: 'required', handler(req, res, webPeer) {
+      if (!authorize(req, res, webPeer)) return;
       if (req.method !== 'GET') { res.writeHead(405); res.end(); return; }
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
       res.write('data: changed\n\n'); linked.clients.add(res);
       const timer = setInterval(() => res.write(': heartbeat\n\n'), 15000); timer.unref();
       res.on('close', () => { clearInterval(timer); linked.clients.delete(res); });
     } }), 'Linked messages updates');
-    scope.effect(() => scope.webServer.register({ kind: 'exact', path: '/peer/settings', async handler(req, res) {
-      if (!scope.connection.authorizeIndex(req, res)) return;
+    scope.effect(() => scope.webServer.register({ kind: 'exact', path: '/peer/settings', auth: 'required', async handler(req, res, webPeer) {
+      if (!authorize(req, res, webPeer)) return;
       res.setHeader('cache-control', 'no-store');
       res.setHeader('content-type', 'application/json; charset=utf-8');
       try {

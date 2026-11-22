@@ -79,3 +79,24 @@ test('Android settings requires authentication, same-origin writes and valid swi
     assert.deepEqual(calls[6], { method: 'requestAdbPairing' })
   } finally { globalThis.fetch = originalFetch }
 })
+
+test('Alpha Android routes require a peer admitted by the WebServer', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ granted: false }) }))
+  const routes = []
+  apply({
+    effect: (fn) => fn(),
+    webServer: { register: (route) => { routes.push(route); return () => {} } },
+    connection: {},
+  })
+  const request = { method: 'GET', headers: {} }
+  const response = () => ({ status: 200, setHeader() {}, writeHead(status) { this.status = status }, end() {} })
+  for (const route of routes) {
+    assert.equal(route.auth, 'required')
+    const denied = response()
+    await route.handler(request, denied)
+    assert.equal(denied.status, 401)
+    const allowed = response()
+    await route.handler(request, allowed, {})
+    assert.equal(allowed.status, 200)
+  }
+})

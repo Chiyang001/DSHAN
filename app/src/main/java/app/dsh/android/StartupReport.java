@@ -1,7 +1,6 @@
 package app.dsh.android;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
@@ -10,15 +9,12 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import javax.net.ssl.HttpsURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.LinkedHashSet;
 import java.util.regex.Pattern;
 
 final class StartupReport {
-    private static final String ENDPOINT = "https://dshanp2p.chiyang001.top/startup-reports";
     private static final Pattern VERSION = Pattern.compile("[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][a-zA-Z0-9.-]+)?");
     private static final Pattern NODE_ERROR = Pattern.compile(
         "(?m)^(?:\\x1b\\[[0-9;]*m)*(TypeError|SyntaxError|ReferenceError|RangeError|Error)(?=[: \\[])"
@@ -79,66 +75,21 @@ final class StartupReport {
             .put("frames", new JSONArray(frames)).toString(2);
     }
 
-    Button button(Activity activity) {
-        Button upload = new Button(activity);
-        upload.setText("上传日志");
-        upload.setOnClickListener(view -> upload(activity, upload));
-        return upload;
-    }
-
-    private void upload(Activity activity, Button button) {
-        button.setEnabled(false);
-        button.setText("正在上传…");
-        new Thread(() -> {
-            String report = null;
-            String receipt = null;
+    Button shareButton(Activity activity) {
+        Button button = new Button(activity);
+        button.setText("分享日志");
+        button.setOnClickListener(view -> {
+            String report;
             try {
                 report = snapshot(activity, NodeRuntime.startupOutput());
                 NodeRuntime.discardStartupOutput();
-                receipt = send(report);
             } catch (Exception | LinkageError ignored) {
-                // The same minimal report is available for manual sharing if offline.
+                Toast.makeText(activity, "无法生成诊断日志，请重试", Toast.LENGTH_LONG).show();
+                return;
             }
-            String shareText = report;
-            String received = receipt;
-            activity.runOnUiThread(() -> {
-                if (activity.isFinishing() || activity.isDestroyed() || !button.isShown()) return;
-                button.setText(received == null ? "上传日志" : "日志已上传");
-                button.setEnabled(received == null);
-                if (received != null) {
-                    new AlertDialog.Builder(activity).setMessage("日志已上传。反馈编号 " + received)
-                        .setPositiveButton("确定", null).show();
-                } else if (shareText != null) {
-                    new AlertDialog.Builder(activity).setMessage("日志上传失败。可重试，或通过其他应用分享诊断日志。")
-                        .setPositiveButton("分享日志", (dialog, which) -> share(activity, shareText))
-                        .setNegativeButton("关闭", null).show();
-                } else {
-                    Toast.makeText(activity, "无法生成诊断日志，请重试", Toast.LENGTH_LONG).show();
-                }
-            });
-        }, "dsh-startup-report").start();
-    }
-
-    private static String send(String report) throws Exception {
-        byte[] bytes = report.getBytes(StandardCharsets.UTF_8);
-        HttpsURLConnection connection = (HttpsURLConnection) new URL(ENDPOINT).openConnection();
-        try {
-            connection.setRequestMethod("POST");
-            connection.setInstanceFollowRedirects(false);
-            connection.setConnectTimeout(7000);
-            connection.setReadTimeout(7000);
-            connection.setDoOutput(true);
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            connection.setFixedLengthStreamingMode(bytes.length);
-            try (var body = connection.getOutputStream()) { body.write(bytes); }
-            String receipt = connection.getHeaderField("X-Startup-Report-Id");
-            if (connection.getResponseCode() != 201 || receipt == null || !receipt.matches("[a-f0-9]{16}")) {
-                throw new java.io.IOException("Report not accepted");
-            }
-            return receipt;
-        } finally {
-            connection.disconnect();
-        }
+            share(activity, report);
+        });
+        return button;
     }
 
     private static void share(Activity activity, String report) {

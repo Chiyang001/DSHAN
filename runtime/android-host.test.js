@@ -1,6 +1,40 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ANDROID_UI_CSS, MOBILE_CSS, ANDROID_MOBILE_SCRIPT } from './android-host.js'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { apply, ANDROID_UI_CSS, MOBILE_CSS, ANDROID_MOBILE_SCRIPT } from './android-host.js'
+
+test('Android startup accepts the authenticated Alpha entry published during the WebServer event', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'dshan-entry-url-'))
+  const file = join(directory, 'web-url')
+  const previous = process.env.DSH_ANDROID_URL_FILE
+  process.env.DSH_ANDROID_URL_FILE = file
+  const events = new Map()
+  const context = {
+    webServer: { port: 3080 },
+    connection: {},
+    on(name, handler) { events.set(name, handler) },
+    inject(_services, callback) { callback(this) },
+  }
+  try {
+    apply(context)
+    const entries = [{ label: 'dsh web', url: 'http://example.com/' }]
+    events.get('webserver/entry-url')('http://127.0.0.1:3080/', entries)
+    const url = 'http://127.0.0.1:3080/?token=launch-token'
+    entries.push({ label: 'dsh web', url })
+    await Promise.resolve()
+    assert.equal(await readFile(file, 'utf8'), url)
+
+    context.connection.authenticatedUrl = (base) => `${base}?token=legacy-token`
+    apply(context)
+    assert.equal(await readFile(file, 'utf8'), 'http://127.0.0.1:3080/?token=legacy-token')
+  } finally {
+    if (previous === undefined) delete process.env.DSH_ANDROID_URL_FILE
+    else process.env.DSH_ANDROID_URL_FILE = previous
+    await rm(directory, { recursive: true, force: true })
+  }
+})
 
 /** Minimal DOM stub that records class writes and registered listeners. */
 function createShell({

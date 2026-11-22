@@ -4,10 +4,17 @@ export const inject = ['webServer', 'connection']
 
 export function apply(ctx) {
   const updater = new KernelUpdater()
+  function authorize(req, res, peer) {
+    if (typeof ctx.connection.authorizeIndex === 'function') return ctx.connection.authorizeIndex(req, res)
+    if (peer) return true
+    res.writeHead(401)
+    res.end()
+    return false
+  }
   ctx.effect(() => ctx.webServer.register({
-    kind: 'exact', path: '/android/kernel-update',
-    async handler(req, res) {
-      if (!ctx.connection.authorizeIndex(req, res)) return
+    kind: 'exact', path: '/android/kernel-update', auth: 'required',
+    async handler(req, res, peer) {
+      if (!authorize(req, res, peer)) return
       res.setHeader('cache-control', 'no-store')
       res.setHeader('content-type', 'application/json; charset=utf-8')
       try {
@@ -29,8 +36,9 @@ export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: '/android/settings',
-    async handler(req, res) {
-      if (!ctx.connection.authorizeIndex(req, res)) return
+    auth: 'required',
+    async handler(req, res, peer) {
+      if (!authorize(req, res, peer)) return
       res.setHeader('cache-control', 'no-store')
       res.setHeader('content-type', 'application/json; charset=utf-8')
       try {
