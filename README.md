@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Chiyang001/DSHAN/releases/latest">下载正式版 APK</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#内核更新">内核更新</a> ·
   <a href="#从源码构建">从源码构建</a> ·
@@ -34,13 +35,13 @@ DSHAN 是一个单 APK 原型：在 Android 应用进程内嵌 Node.js，启动�
 手机与电脑互联的安装、配对说明见 [DSH Peer 使用说明](runtime/dsh-peer/README.md)。在 **设置 → 连接** 扫描电脑插件生成的二维码，或输入 8 位配对码。连接独立于会话，设置页默认共享可用工具，请仅与可信设备配对。电脑端升级到 DSH 0.3 时，请同时更新连接插件。独立公网服务在 [Server 文件夹](Server/README.md)，支持加密中继。普通用户电脑只需运行连接插件。
 
 > [!NOTE]
-> 本仓库仅提供源码，不提供 Release 或预构建 APK。自行构建支持 **Android 11 及以上 / arm64-v8a**。首次运行会解包官方 npm 包，请预留数百 MB 可用存储。
+> 支持 **Android 11 及以上 / arm64-v8a**。首次运行会解包官方 npm 包，请预留数百 MB 可用存储。
 
 ## 快速开始
 
 ### 1. 安装与授权
 
-1. 按[从源码构建](#从源码构建)生成并安装 APK，打开应用，按引导向导完成初次配置。
+1. 在 [GitHub Releases](https://github.com/Chiyang001/DSHAN/releases/latest) 的 **Assets** 中下载以 `-arm64-v8a-release.apk` 结尾的安装包，或[从源码构建](#从源码构建)。安装后打开应用，按向导完成初次配置。
 2. 在手机安装并启动 [Shizuku](https://shizuku.rikka.app/download/)。首次启动按 Shizuku 应用内指引开启系统无线调试并启动服务。
 3. 回到本应用，在引导向导中点击 **使用 Shizuku 一键授权**，接受授权弹窗。
 4. 在向导中开启 **允许 Harness 控制这台手机**。任意 shell 命令另有独立开关，默认关闭。
