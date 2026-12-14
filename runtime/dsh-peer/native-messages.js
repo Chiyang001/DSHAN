@@ -62,9 +62,10 @@ export function installNativeMessages(ctx, linked) {
   replace('page', async (next, request, signal) => {
     const chat = request.address?.kind === 'session' && mirrored(request.address.sessionId);
     if (!chat) return next(request, signal);
-    const events = journal(chat).filter(event => event.seq <= request.throughSeq && (request.beforeSeq === undefined || event.seq < request.beforeSeq));
+    const through = request.throughSeq ?? cursor(chat);
+    const events = journal(chat).filter(event => event.seq <= through && (request.beforeSeq === undefined || event.seq < request.beforeSeq));
     const selected = events.slice(-Math.min(1000, request.maxMessages ?? 100));
-    return { records: selected.map(event => ({ type: 'event', event })), hasMore: selected.length < events.length };
+    return { cursor: through, records: selected.map(event => ({ type: 'event', event })), hasMore: selected.length < events.length };
   });
   replace('follow', (next, request, signal) => {
     const chat = request.address?.kind === 'session' && mirrored(request.address.sessionId);

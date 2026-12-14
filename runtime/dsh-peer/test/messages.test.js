@@ -10,6 +10,26 @@ import { Peer } from '../peer.js';
 import { createPair } from '../protocol.js';
 import { createSignalServer } from '../signal-server.js';
 
+test('0.3 sessionQuery restores only visible conversation events after a restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-linked-query-'));
+  const linked = new LinkedMessages({
+    file: join(directory, 'state.json'), controller: () => ({}), peer: () => undefined,
+    query: () => ({ async readSession(id) {
+      assert.equal(id, 'selected');
+      return { session: { id }, events: [
+        { seq: 0, type: 'session/header', data: { private: true } },
+        { seq: 1, type: 'user/message', data: { text: 'hello' } },
+      ] };
+    } }),
+  });
+  t.after(async () => { await linked.dispose(); await rm(directory, { recursive: true, force: true }); });
+  await linked.init();
+  const chat = { sessionId: 'selected', id: 'test', events: [] };
+  await linked.refresh(chat);
+  assert.equal(chat.error, undefined);
+  assert.deepEqual(chat.events.map(e => e.seq), [1]);
+});
+
 async function until(check, timeout = 8000) {
   const deadline = Date.now() + timeout;
   while (!await check()) { if (Date.now() > deadline) throw new Error('Message synchronization timed out'); await new Promise(resolve => setTimeout(resolve, 20)); }

@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 import vm from 'node:vm'
 import { patchBrowseClient } from './android-directory-picker.js'
 import { ROOTS } from './android-directory-picker-backend.js'
+import { normalizeEntry } from './android-plugin-policy.cjs'
 
 const require = createRequire(import.meta.url)
 const source = readFileSync(require.resolve('@deepseek-ai/dsh-client-ui-directory-picker-browse/client'), 'utf8')
@@ -45,7 +46,7 @@ function renderBrowser(client, parent, selected = null, { busy = false, loading 
       plugin = factory((name) => {
         if (name === 'react') return react
         if (name === 'react/jsx-runtime') return { jsx: element, jsxs: element }
-        if (name === '@deepseek-ai/dsh-client-ui-primitives') return new Proxy({}, { get: (_, key) => key })
+        if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return new Proxy({}, { get: (_, key) => key })
         throw new Error(`Unexpected browser dependency: ${name}`)
       })
     } } },
@@ -53,22 +54,16 @@ function renderBrowser(client, parent, selected = null, { busy = false, loading 
   plugin.apply({
     effect() {},
     slots: {
-      inject(_name, callback) {
-        const result = callback()
-        if (result?.[Symbol.iterator]) Array.from(result)
-      },
-      register({ name }, component) { slots.set(name, component) },
+      registerFactory({ name }, component) { slots.set(name, component) },
     },
   })
   const trees = []
-  for (const flow of slots.values()) {
+  for (const flow of [slots.get('directory.browser.web')]) {
     cursor = 0
     const browser = flow({ open: true, busy, t: (key) => key, onPicked: (path) => opened.push(path), onCancel() {} })
     trees.push(browser.type(browser.props))
   }
-  for (const name of ['conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow']) {
-    assert.ok(slots.has(name), `${name} mounts`)
-  }
+  assert.ok(slots.has('directory.browser.dialog'))
   return { trees, opened, state }
 }
 
@@ -184,8 +179,8 @@ test('a downloaded kernel is patched before its browse surface is mounted, inclu
           remove: (id) => { delete store[id] },
         },
       })
-      assert.ok(mounted[0].endsWith('android-directory-picker-backend.js'))
-      assert.equal(mounted[1], '@deepseek-ai/dsh-client-ui-directory-picker-browse')
+      assert.deepEqual(mounted, ['@deepseek-ai/dsh-host-directory-picker-auto'])
+      assert.ok(normalizeEntry({ name: '@deepseek-ai/dsh-host-directory-picker-browse' }).name.endsWith('android-directory-picker-backend.js'))
       assert.equal(existsSync(`${client}.android.tmp`), false)
       await cleanup()
       assert.deepEqual(Object.keys(store), [])

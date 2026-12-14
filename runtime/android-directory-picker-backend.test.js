@@ -9,7 +9,7 @@ import AndroidBrowseDirectoryPicker, { ROOTS } from './android-directory-picker-
 test('Android overlay disables the default picker and mounts the Android plugin', () => {
   const patches = parse(readFileSync(new URL('./android.patch.template.yml', import.meta.url), 'utf8'))
   const warnings = []
-  const entries = applyEntryPatches([
+  const { data: entries } = applyEntryPatches([
     { id: 'agent-preset-registry', name: 'registry' },
     { id: 'terminal-controller', name: '@deepseek-ai/dsh-api-terminal-controller' },
     { id: 'directory-picker', name: '@deepseek-ai/dsh-host-directory-picker-auto' },

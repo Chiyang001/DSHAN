@@ -36,8 +36,13 @@ export function installLinkedAccess(ctx, linked, android = !!process.env.DSH_AND
       if (!sessions || !permissions || !controller) throw Error('联动执行环境尚未就绪，请稍后重试');
       let session = sessions.get(id);
       if (!session) {
-        const inspection = await controller.inspect(id, AbortSignal.timeout(15000));
-        await controller.create({ sessionId: id, ...(inspection.meta?.cwd ? { cwd: inspection.meta.cwd } : {}) });
+        if (typeof controller.resolveAgent === 'function') {
+          const resolved = await controller.resolveAgent(id);
+          if (resolved.error) throw resolved.error;
+        } else {
+          const inspection = await controller.inspect(id, AbortSignal.timeout(15000));
+          await controller.create({ sessionId: id, ...(inspection.meta?.cwd ? { cwd: inspection.meta.cwd } : {}) });
+        }
         session = sessions.get(id);
       }
       if (!session) throw Error('联动会话未能恢复执行环境');

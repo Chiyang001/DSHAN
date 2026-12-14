@@ -31,7 +31,7 @@ DSHAN 是一个单 APK 原型：在 Android 应用进程内嵌 Node.js，启动�
 | 内核更新 | 在设置中下载并切换 DSH 内核，保留会话与设置 |
 | 手机与电脑互联 | 内置 DSH Peer 插件，经配对后双向调用已共享的 Harness 工具，支持配置跨网络 P2P/TURN |
 
-手机与电脑互联的安装、配对说明见 [DSH Peer 使用说明](runtime/dsh-peer/README.md)。手机在 **设置 → 连接**（Android 设置右侧）扫描电脑插件生成的二维码，或输入完整配对码，选择会话和允许共享的工具后连接。独立公网服务在 [Server 文件夹](Server/README.md)，使用 Python/Flask 和服务器上的 FRP，支持加密中继。普通用户电脑只运行连接插件，不运行 FRP 或配对服务器；STUN/TURN 可用于提高直连可用性。
+手机与电脑互联的安装、配对说明见 [DSH Peer 使用说明](runtime/dsh-peer/README.md)。在 **设置 → 连接** 扫描电脑插件生成的二维码，或输入 8 位配对码。连接独立于会话，设置页默认共享可用工具，请仅与可信设备配对。电脑端升级到 DSH 0.3 时，请同时更新连接插件。独立公网服务在 [Server 文件夹](Server/README.md)，支持加密中继。普通用户电脑只需运行连接插件。
 
 > [!NOTE]
 > 本仓库仅提供源码，不提供 Release 或预构建 APK。自行构建支持 **Android 11 及以上 / arm64-v8a**。首次运行会解包官方 npm 包，请预留数百 MB 可用存储。
@@ -87,7 +87,7 @@ Root 模式下，主屏点击、滑动、按键、截图和设备 shell 命令�
 | 更新范围 | 仅更新 DSH 内核及依赖，不升级 APK 内置 Node.js |
 | 兼容性检查 | Node 不兼容时显示原因并禁止更新 |
 
-Alpha `0.2.3-alpha.2` 需要 Node.js 24.22.3 或满足其要求的更高版本。使用旧 APK 的用户可先覆盖安装内置 Node.js 24.22.3 的 DSHAN 1.4.0，再到设置中检查 Alpha 更新。
+DSHAN 1.5.0 内置 Node.js 24.22.3。若旧版提示 Node.js 不兼容或图片运行库版本不匹配，请先用相同签名的新版 APK 覆盖安装。已启用独立下载内核的用户可在设置中查看当前版本，按需检查更新。
 
 ## 从源码构建
 
@@ -100,7 +100,7 @@ Alpha `0.2.3-alpha.2` 需要 Node.js 24.22.3 或满足其要求的更高版本�
 | Gradle | 8.13 |
 | JavaScript | Node / npm |
 
-应用默认内置官方 npm `latest` 版本 `@deepseek-ai/dsh@0.2.2-rc.5`（2026-11-20 核对），配套 `@deepseek-ai/dsh-tools` 使用同一版本。Android 运行时使用 Node.js 24.22.3 源码和 [nodejs-mobile](https://github.com/fogtape/nodejs-mobile) 的移动端补丁构建。
+应用默认内置官方 npm `latest` 版本 `@deepseek-ai/dsh@0.3.0-rc.2`（2026-12-14 核对），配套 `@deepseek-ai/dsh-tools` 使用同一版本。Android 运行时使用 Node.js 24.22.3 源码和 [nodejs-mobile](https://github.com/fogtape/nodejs-mobile) 的移动端补丁构建。
 
 启动失败时，点击 **分享日志** 会直接打开 Android 系统分享面板。脱敏报告包含启动阶段、应用与内核版本、错误类型和代码位置。启动成功或生成脱敏报告后会清空内存中的原始启动输出。新下载的内核启动失败时会选回原内核，在失败页点击 **重试** 即可重新启动。
 
@@ -148,7 +148,7 @@ keyPassword=your-key-password
 | 桌面插件 | 官方 Harness 的桌面终端、PowerShell、浏览器启动等插件不是针对 Android 开发的，部分能力在手机上可能不可用；`android_*` 工具用于手机操作 |
 | 文件打开插件 | 使用官方 `dsh-native-command` 的 ESM / CommonJS 插件可通过 Android 打开文件、查询打开方式和指定应用；按扩展名识别 MIME，文本编辑接口保持文本方式打开 |
 | 文字输入 | `android_text` 支持中文、Emoji、换行和混合文本；Unicode 输入通过内置输入法提交，需要已授权 Shizuku / Root，并在输入后恢复原键盘 |
-| 截图查看 | `android_screenshot` 返回图片的本地路径；请让模型接着调用官方 `read_image` 工具查看 |
+| 截图查看 | `android_screenshot` 直接返回图片附件，附件生成失败时可用 `read_image` 读取返回的路径 |
 | 文件搜索 | `glob` / `grep` 已使用无需 Android 二进制的实现；`android_find_files` / `android_search_text` 保留为字面量搜索工具 |
 | 搜索上限 | 搜索有数量、时间和文件大小上限，会明确报告跳过和截断 |
 

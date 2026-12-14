@@ -12,6 +12,7 @@ test('plugin manifest declares a loadable Harness bundle with the peer component
   const patches = paths.flatMap(path => loadOverlayPatches('dsh', path));
   assert.ok(patches.some(patch => patch.insert?.some(row => row.id === 'dsh-peer' && row.name === 'dsh-peer')));
   assert.ok(manifest.files.includes('cordis.patch.yml'));
+  assert.ok(manifest.files.includes('tools-compat.js'));
 });
 
 test('Android config supplies the pairing server to the peer component', () => {

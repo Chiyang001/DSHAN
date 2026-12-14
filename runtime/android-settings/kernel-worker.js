@@ -36,11 +36,12 @@ class ProgressArborist extends Arborist {
 
 try {
   await mkdir(workerData.stage, { recursive: true })
-  await writeFile(join(workerData.stage, 'package.json'), JSON.stringify({
+  const manifest = {
     name: 'dsh-android-runtime', version: '0.1.0', private: true, type: 'module',
-    dependencies: { '@deepseek-ai/dsh': workerData.version, '@deepseek-ai/dsh-tools': workerData.version, '@img/sharp-wasm32': '^0.35.5', npm: '11.6.2', pnpm: '11.1.2' },
-  }, null, 2))
-  const arb = new ProgressArborist({
+    dependencies: { '@deepseek-ai/dsh': workerData.version, '@deepseek-ai/dsh-tools': workerData.version, npm: '11.6.2', pnpm: '11.1.2' },
+  }
+  const saveManifest = () => writeFile(join(workerData.stage, 'package.json'), JSON.stringify(manifest, null, 2))
+  const options = {
     path: workerData.stage, cache: workerData.cache, registry,
     omit: ['dev'], ignoreScripts: true, audit: false, fund: false,
     os: 'android', cpu: 'arm64', libc: 'bionic',
@@ -48,8 +49,17 @@ try {
     npmVersion: '11.6.2', fetchRetries: 3, timeout: 60000,
     fetchRetryFactor: 2, fetchRetryMintimeout: 1500, fetchRetryMaxtimeout: 10000,
     maxSockets: 4, progress: false, packageLock: true,
-  })
+  }
   send({ phase: 'resolve', log: `从 npmmirror 解析 DSH ${workerData.version} 和完整依赖树` })
+  // Android needs the WASM package explicitly. It must match the sharp
+  // version selected by this kernel, including its patch component.
+  await saveManifest()
+  const sharpVersion = (await new ProgressArborist(options).buildIdealTree()).children.get('sharp')?.version
+  if (!semver.valid(sharpVersion)) throw new Error('无法确定当前内核的 sharp 版本')
+  manifest.dependencies['@img/sharp-wasm32'] = sharpVersion
+  await saveManifest()
+  send({ phase: 'resolve', log: `按内核依赖匹配 sharp 和 WASM ${sharpVersion}` })
+  const arb = new ProgressArborist({ ...options, preferOffline: true })
   const tree = await arb.buildIdealTree()
   // An upper bound: npm may skip optional dependencies on Android.
   total = tree.inventory.size - 1
@@ -66,6 +76,8 @@ try {
   send({ phase, log: '验证 DSH 版本、启动入口、Web 界面和 Android 适配依赖' })
   const core = JSON.parse(await readFile(join(workerData.stage, 'node_modules/@deepseek-ai/dsh/package.json'), 'utf8'))
   if (core.version !== workerData.version) throw new Error('安装后的 DSH 版本不匹配')
+  const tools = JSON.parse(await readFile(join(workerData.stage, 'node_modules/@deepseek-ai/dsh-tools/package.json'), 'utf8'))
+  if (tools.version !== core.version) throw new Error('安装后的 DSH 工具与内核版本不匹配')
   const sharp = JSON.parse(await readFile(join(workerData.stage, 'node_modules/sharp/package.json'), 'utf8'))
   const wasm = JSON.parse(await readFile(join(workerData.stage, 'node_modules/@img/sharp-wasm32/package.json'), 'utf8'))
   if (sharp.version !== wasm.version) throw new Error(`图片运行库版本不匹配：sharp ${sharp.version} / WASM ${wasm.version}，请升级 APK 后重试`)

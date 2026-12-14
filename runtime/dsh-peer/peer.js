@@ -14,6 +14,10 @@ class PeerTransport {
     this.diagnostics = {};
     this.mode = pair.mode ?? 'auto'; this.relayOnly = relayOnly;
     this.pc = new RTCPeerConnection({ iceServers, iceTransportPolicy: relayOnly ? 'relay' : 'all',
+      // With no configured server werift still tries a public STUN server.
+      // Two sequential 5s gathers otherwise lose to the 8s relay fallback
+      // even on a LAN. Keep the normal wait for explicitly configured ICE.
+      ...(iceServers.length === 0 ? { iceStunGatherTimeout: 2 } : {}),
       // Android restricts native interface enumeration. Use Android's active
       // network addresses instead of Node's os.networkInterfaces() there.
       ...(hostAddresses ? { iceUseIpv4: false, iceUseIpv6: false, iceAdditionalHostAddresses: hostAddresses } : {}),

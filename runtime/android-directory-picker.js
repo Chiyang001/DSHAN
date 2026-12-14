@@ -54,7 +54,13 @@ export async function apply(ctx) {
       }
     }
     try {
-      for (const name of [backend, SURFACE]) {
+      // 0.3 ships the browse UI as a factory in the Web profile. The auto
+      // plugin selects that factory and mounts the backend via the loader,
+      // which redirects browse to our Android implementation.
+      const entries = original.includes('directory.browser.web')
+        ? ['@deepseek-ai/dsh-host-directory-picker-auto']
+        : [backend, SURFACE]
+      for (const name of entries) {
         const id = await ctx.loader.create({ name })
         ids.push(id)
         const entry = ctx.loader.resolve(id)

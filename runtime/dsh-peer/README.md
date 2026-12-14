@@ -1,10 +1,12 @@
-# DSH Peer 0.1.6
+# DSH Peer 0.1.24
 
 DeepSeek Harness 的双向工具插件，开发者：炽阳001。手机 DSHAN 和电脑 DSH 使用同一份 JavaScript 插件，优先通过 WebRTC 直连；连接未成功时，通过配对服务加密中继，调用对方明确共享的工具。没有额外安装桌面 ADB 的要求；手机操作仍走 DSHAN 本机的 ADB/Shizuku 桥接。
 
 ## 安装
 
-需要 Node.js 22 或更新版本，已验证手机内核 `0.1.7-rc.2` 和桌面端 `0.2.0-rc.2`。DSHAN 的内置运行环境已集成插件。
+DSHAN 1.5.0 已内置插件。电脑端请使用满足所装 DSH 内核要求的 Node.js 版本，运行 DSH `0.3.0-rc.2` 可用 Node.js 24.22.3。新版插件根据内核接口选择单次或批量调用，兼容旧版工具接口。两端都使用 0.3 内核时，请同时更新电脑插件。
+
+配对前请确认另一端是可信设备。设置页默认共享所有可用的普通工具。创建联动会话后，插件会为该会话设置完全访问权限，并开启 Android 应用内的设备控制和 shell 开关。系统授权仍需在手机上完成。断开连接会停止远程调用，手机的控制和 shell 开关可在 Android 设置中关闭。
 
 在 DSHAN 仓库根目录修改插件后，运行 `./scripts/sync-desktop-peer.ps1` 可自动同步到本机 DeepSeek Harness 插件目录（默认 `%USERPROFILE%\.dsh\plugins\dsh-peer`），并执行 `npm ci`。也可设置环境变量 `DSH_PEER_DESKTOP_PATH` 指向其他安装位置。
 

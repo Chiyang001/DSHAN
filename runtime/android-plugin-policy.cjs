@@ -4,12 +4,15 @@ const unsupported = new Set([
   'dsh-terminal-bash', 'dsh-bash-local', 'dsh-pwsh-local', 'dsh-pwsh-sandbox',
   'dsh-office-to-pdf', 'dsh-tool-workspace-dependencies', 'dsh-tmux-context',
   'dsh-experimental-speech-to-text-sensevoice',
-  'dsh-ptc-runtime-node', 'dsh-workflow-ptc', 'dsh-tool-workflow',
+  'dsh-ptc-runtime-node', 'dsh-workflow-ptc', 'dsh-tool-workflow', 'dsh-tool-registry-ptc',
 ])
 function normalizeEntry(entry, runtime = __dirname) {
   if (!entry || typeof entry !== 'object') return entry
   const packageName = typeof entry.name === 'string' ? entry.name.replace('@deepseek-ai/', '') : ''
   const result = { ...entry }
+  if (packageName === 'dsh-host-directory-picker-browse') {
+    result.name = join(runtime, 'android-directory-picker-backend.js').replaceAll('\\', '/')
+  }
   if (unsupported.has(packageName)) result.disabled = true
   if (Array.isArray(entry.config)) result.config = entry.config.map(row => normalizeEntry(row, runtime)).filter(row => !unsupported.has(typeof row?.name === 'string' ? row.name.replace('@deepseek-ai/', '') : ''))
   if (packageName === 'dsh-agent-preset' && Array.isArray(entry.config?.plugins)) {

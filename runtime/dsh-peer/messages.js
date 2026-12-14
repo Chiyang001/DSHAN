@@ -17,7 +17,8 @@ export function visibleEvent(event) {
 }
 function promptId(event) { return event.data?.source?.rpcId ?? event.data?.message?.source?.rpcId; }
 export class LinkedMessages {
-  constructor({ file, controller, peer, label = '电脑', interval = 750, changed = () => {} }) {
+  constructor({ file, controller, query, peer, label = '电脑', interval = 750, changed = () => {} }) {
+    this.query = query;
     this.boot = randomUUID(); this.file = file; this.controller = controller; this.peer = peer; this.label = label;
     this.interval = interval; this.changed = changed; this.generation = 0; this.streams = new Map();
     this.lastJournalCheck = new Map();
@@ -65,7 +66,10 @@ export class LinkedMessages {
   }
   async refresh(chat) {
     try {
-      const inspection = await this.controller().inspect(chat.sessionId, AbortSignal.timeout(15000));
+      const controller = this.controller();
+      const inspection = typeof controller.inspect === 'function'
+        ? await controller.inspect(chat.sessionId, AbortSignal.timeout(15000))
+        : await this.query().readSession(chat.sessionId);
       const events = inspection.events.map(visibleEvent).filter(Boolean);
       if (JSON.stringify(chat.events) !== JSON.stringify(events)) { chat.events = events; chat.version = (chat.version ?? 0) + 1; this.reconcile(chat); this.touch(); }
       delete chat.error;

@@ -36,6 +36,8 @@ test('native Session adapter uses cached selected journal and forwards model, pr
   const dispose = installNativeMessages({get:name=>name==='sessionController'?controller:uploads,emit(...args){emitted.push(args);}},linked);
   try {
     const id=mirrorId(chat);const list=await controller.list({});assert.equal(list.items.length,2);assert.equal(list.items[1].sessionId,id);
+    const page=await controller.page({address:{kind:'session',sessionId:id}});
+    assert.equal(page.cursor,0);assert.equal(page.records[0].event.seq,0);
     assert.equal(await controller.prompt({sessionId:'private-local'}),'local');
     await controller.prompt({sessionId:id,requestId:'request',content:[{type:'image',data:'aQ==',mediaType:'image/png'},{type:'text',text:'hello'}]});
     assert.equal(calls[0][1].content.length,2);assert.equal(calls[0][1].id,'shared');
